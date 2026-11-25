@@ -171,6 +171,10 @@ useEffect(() => {
   const [filtroPisoFisico, setFiltroPisoFisico] = useState("");
   const [mostrarSeleccionPiso, setMostrarSeleccionPiso] = useState(false);
   const [ticketParaReimprimir, setTicketParaReimprimir] = useState(null);
+const [cuentaACobrar, setCuentaACobrar] = useState(null);
+const [tipoPropina, setTipoPropina] = useState('ninguna'); // 'ninguna' | '10' | '15' | 'otro'
+const [propinaPersonalizada, setPropinaPersonalizada] = useState('');
+const [efectivoRecibidoInput, setEfectivoRecibidoInput] = useState('');
   const [nombreRegistro, setNombreRegistro] = useState('');
   const [verModalAuth, setVerModalAuth] = useState(false);
   const [historialHoy, setHistorialHoy] = useState([]);
@@ -993,6 +997,7 @@ const obtenerPrecioItem = (item) => {
  });
 
  const totalCajaHoy = historialFiltradoParaCaja.reduce((acc, curr) => acc + (Number(curr.total) || 0), 0);
+ const totalPropinasHoy = historialFiltradoParaCaja.reduce((acc, curr) => acc + (Number(curr.propina) || 0), 0);
  const ultimoMinutoEnviado = useRef("");
 
  const moverMesa = async (pedido) => {
@@ -1601,88 +1606,94 @@ carritoConsolidado.forEach((item) => {
   }
 };
 
-const cobrarCuenta = async (p) => {
-   // 💵 1. Solicitar el efectivo recibido
-   const montoRecibidoInput = window.prompt(
-     `💵 COBRAR MESA ${p.mesa}\n\nTotal a pagar: $${p.total}\n\nIngresa la cantidad recibida en efectivo (o presiona Aceptar para pago exacto):`, 
-     p.total
-   );
+const cobrarCuenta = (p) => {
+  setCuentaACobrar(p);
+  setTipoPropina('ninguna');
+  setPropinaPersonalizada('');
+  setEfectivoRecibidoInput(String(p.total));
+};
 
-   if (montoRecibidoInput === null) return;
+const confirmarCobroConPropina = async (e) => {
+  e.preventDefault();
+  if (!cuentaACobrar) return;
 
-   const pagoEfectivo = Number(montoRecibidoInput) || Number(p.total);
+  const p = cuentaACobrar;
+  const subtotal = Number(p.total) || 0;
+  const montoPropina =
+    tipoPropina === '10' ? Math.round(subtotal * 0.10) :
+    tipoPropina === '15' ? Math.round(subtotal * 0.15) :
+    tipoPropina === 'otro' ? (Number(propinaPersonalizada) || 0) : 0;
 
-   if (pagoEfectivo < Number(p.total)) {
-     return alert(`⚠️ La cantidad ingresada ($${pagoEfectivo}) es menor al total de la cuenta ($${p.total}).`);
-   }
+  const totalFinalACobrar = subtotal + montoPropina;
+  const pagoEfectivo = efectivoRecibidoInput === '' ? totalFinalACobrar : Number(efectivoRecibidoInput);
 
-   const cambioCalculado = pagoEfectivo - Number(p.total);
+  if (pagoEfectivo < totalFinalACobrar) {
+    return alert(`⚠️ La cantidad ingresada ($${pagoEfectivo}) es menor al total con propina ($${totalFinalACobrar}).`);
+  }
 
-   if (cambioCalculado > 0) {
-     alert(`💰 Cambio a entregar: $${cambioCalculado}`);
-   }
+  const cambioCalculado = pagoEfectivo - totalFinalACobrar;
+  const batch = writeBatch(db);
+  const nombreClienteFinal = p.cliente || p.nombreCliente || p.nombre || p.usuarioNombre || "Cliente General";
 
-   const batch = writeBatch(db);
-   
-   // 👤 Extraemos el nombre del cliente desde el pedido 'p'
-   const nombreClienteFinal = p.cliente || p.nombreCliente || p.nombre || p.usuarioNombre || "Cliente General";
+  // 1. Guardamos en historial_tickets con propina separada
+  const ticketRef = doc(collection(db, "historial_tickets"));
+  batch.set(ticketRef, { 
+    mesa: p.mesa, 
+    detalle: p.detalle, 
+    total: subtotal,
+    propina: montoPropina,
+    totalConPropina: totalFinalACobrar,
+    pagoCon: pagoEfectivo,
+    cambio: cambioCalculado,
+    fecha: serverTimestamp(), 
+    archivado: false,
+    cliente: nombreClienteFinal,
+    telefono: p.telefono || "N/A",
+    uid: p.uid || null 
+  });
 
-   // 2. Guardamos en el ticket
-   const ticketRef = doc(collection(db, "historial_tickets"));
-   batch.set(ticketRef, { 
-     mesa: p.mesa, 
-     detalle: p.detalle, 
-     total: Number(p.total), 
-     pagoCon: pagoEfectivo,
-     cambio: cambioCalculado,
-     fecha: serverTimestamp(), 
-     archivado: false,
-     cliente: nombreClienteFinal,
-     telefono: p.telefono || "N/A",
-     uid: p.uid || null 
-   });
+  // 2. Analizador de ventas (métricas de vasos/litros)
+  const lineas = p.detalle.split('\n');
+  lineas.forEach(linea => {
+    const matchCantidad = linea.match(/^(\d+)x/);
+    if (matchCantidad) {
+      const cantidadVendida = parseInt(matchCantidad[1], 10);
+      const textoLinea = linea.toUpperCase();
+      
+      let campoFirebase = null;
+      if (textoLinea.includes("(VASO)") || textoLinea.includes("VASO")) {
+        campoFirebase = "totalVasosVendidos";
+      } else if (textoLinea.includes("(LITRO)") || textoLinea.includes("LITRO")) {
+        campoFirebase = "totalLitrosVendidos";
+      }
+      
+      if (campoFirebase) {
+        const nombreProducto = linea.replace(/^\d+x\s+/, "").split("(")[0].trim().toUpperCase();
+        const prodOriginal = productosMenu.find(prod => prod.nombre.toUpperCase().trim() === nombreProducto);
+        
+        if (prodOriginal) {
+          batch.update(doc(db, "productos", prodOriginal.id), {
+            [campoFirebase]: increment(cantidadVendida)
+          });
+        }
+      }
+    }
+  });
 
-   // 📊 Analizador de ventas
-   const lineas = p.detalle.split('\n');
-   lineas.forEach(linea => {
-     const matchCantidad = linea.match(/^(\d+)x/);
-     if (matchCantidad) {
-       const cantidadVendida = parseInt(matchCantidad[1], 10);
-       const textoLinea = linea.toUpperCase();
-       
-       let campoFirebase = null;
-       if (textoLinea.includes("(VASO)") || textoLinea.includes("VASO")) {
-         campoFirebase = "totalVasosVendidos";
-       } else if (textoLinea.includes("(LITRO)") || textoLinea.includes("LITRO")) {
-         campoFirebase = "totalLitrosVendidos";
-       }
-       
-       if (campoFirebase) {
-         const nombreProducto = linea.replace(/^\d+x\s+/, "").split("(")[0].trim().toUpperCase();
-         const prodOriginal = productosMenu.find(prod => prod.nombre.toUpperCase().trim() === nombreProducto);
-         
-         if (prodOriginal) {
-           batch.update(doc(db, "productos", prodOriginal.id), {
-             [campoFirebase]: increment(cantidadVendida)
-           });
-         }
-       }
-     }
-   });
+  // 3. Borramos el pedido activo de la mesa
+  batch.delete(doc(db, "pedidos", p.id));
 
-   // 3. Borramos el pedido activo de la mesa
-   batch.delete(doc(db, "pedidos", p.id));
+  await batch.commit();
 
-   // 4. Ejecutamos los cambios
-   await batch.commit();
-
-   // 🎟️ INYECTAMOS DATOS AL TICKET DE REIMPRESIÓN EN CAJA
-   setTicketParaReimprimir({
-     ...p,
-     cliente: nombreClienteFinal,
-     pagoCon: pagoEfectivo,
-     cambio: cambioCalculado
-   });
+  setCuentaACobrar(null);
+  setTicketParaReimprimir({
+    ...p,
+    cliente: nombreClienteFinal,
+    propina: montoPropina,
+    totalConPropina: totalFinalACobrar,
+    pagoCon: pagoEfectivo,
+    cambio: cambioCalculado
+  });
 };
 
 useEffect(() => {
@@ -3331,10 +3342,20 @@ if (todoServido) {
                 </div>
               ))}
             </div>
-            <div className="pt-3 border-t border-slate-800 flex justify-between font-black">
-              <span className="text-slate-500 text-[10px] uppercase italic tracking-widest">Total:</span>
-              <span className="text-2xl text-green-500 tracking-tighter">${totalCajaHoy}</span>
-            </div>
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+  <div className="flex justify-between items-center text-xs font-bold">
+    <span className="text-slate-400 uppercase tracking-wider">Consumo:</span>
+    <span className="text-white">${totalCajaHoy}</span>
+  </div>
+  <div className="flex justify-between items-center text-xs font-bold bg-emerald-500/10 border border-emerald-500/20 px-3 py-2 rounded-xl">
+    <span className="text-emerald-400 uppercase tracking-wider">Propinas:</span>
+    <span className="text-emerald-400 font-black">+${totalPropinasHoy}</span>
+  </div>
+  <div className="flex justify-between items-center font-black pt-1">
+    <span className="text-slate-500 text-[10px] uppercase italic tracking-widest">Total en Caja:</span>
+    <span className="text-2xl text-green-500 tracking-tighter">${totalCajaHoy + totalPropinasHoy}</span>
+  </div>
+</div>
           </div>
 
         </div>
@@ -3565,7 +3586,140 @@ setNuevoProd({ nombre: "", precioMesa: "", precioDomicilio: "", stockBaja: "", s
           </div>
         </div>
       )}
+{cuentaACobrar && (() => {
+  const subtotal = Number(cuentaACobrar.total) || 0;
+  const montoPropina =
+    tipoPropina === '10' ? Math.round(subtotal * 0.10) :
+    tipoPropina === '15' ? Math.round(subtotal * 0.15) :
+    tipoPropina === 'otro' ? (Number(propinaPersonalizada) || 0) : 0;
+  const totalFinal = subtotal + montoPropina;
+  const efectivoNum = efectivoRecibidoInput === '' ? totalFinal : Number(efectivoRecibidoInput);
+  const cambio = Math.max(0, efectivoNum - totalFinal);
 
+  return (
+    <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md no-print">
+      <div className="bg-[#0c111a] border border-slate-800 w-full max-w-[400px] rounded-[2rem] p-6 shadow-2xl relative text-left">
+        <button 
+          type="button"
+          onClick={() => setCuentaACobrar(null)} 
+          className="absolute top-5 right-5 text-slate-500 hover:text-white"
+        >
+          <X size={20} />
+        </button>
+
+        <h2 className="text-2xl font-black italic uppercase tracking-tighter text-orange-500 mb-1">
+          Cobrar Mesa {String(cuentaACobrar.mesa).replace("TEL:", "EXT-")}
+        </h2>
+        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-5">
+          Cliente: {cuentaACobrar.cliente || "General"}
+        </p>
+
+        <form onSubmit={confirmarCobroConPropina} className="space-y-4">
+          {/* Selector de Propina */}
+          <div className="bg-[#05070a] border border-slate-800 p-4 rounded-2xl space-y-3">
+            <div className="flex justify-between items-center">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                ¿El cliente deja propina?
+              </span>
+              {montoPropina > 0 && (
+                <span className="text-xs font-black text-emerald-400">+${montoPropina}</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                { id: 'ninguna', label: 'No' },
+                { id: '10', label: '10%' },
+                { id: '15', label: '15%' },
+                { id: 'otro', label: 'Otro $' }
+              ].map((op) => (
+                <button
+                  key={op.id}
+                  type="button"
+                  onClick={() => {
+                    setTipoPropina(op.id);
+                    const nuevaProp =
+                      op.id === '10' ? Math.round(subtotal * 0.10) :
+                      op.id === '15' ? Math.round(subtotal * 0.15) : 0;
+                    if (op.id !== 'otro') {
+                      setPropinaPersonalizada('');
+                      setEfectivoRecibidoInput(String(subtotal + nuevaProp));
+                    }
+                  }}
+                  className={`py-2 rounded-xl text-[10px] font-black uppercase border transition-all ${
+                    tipoPropina === op.id
+                      ? 'bg-orange-600 border-orange-500 text-white'
+                      : 'bg-[#0c111a] border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  {op.label}
+                </button>
+              ))}
+            </div>
+
+            {tipoPropina === 'otro' && (
+              <input
+                type="number"
+                min="0"
+                placeholder="Monto de propina ($)"
+                value={propinaPersonalizada}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPropinaPersonalizada(val);
+                  setEfectivoRecibidoInput(String(subtotal + (Number(val) || 0)));
+                }}
+                className="w-full bg-[#0c111a] border border-slate-700 rounded-xl p-2.5 text-white text-sm font-bold outline-none focus:border-orange-500"
+                autoFocus
+              />
+            )}
+          </div>
+
+          {/* Resumen de Montos */}
+          <div className="bg-[#05070a] border border-slate-800 p-4 rounded-2xl space-y-1.5 text-xs">
+            <div className="flex justify-between text-slate-400 font-bold">
+              <span>Consumo:</span>
+              <span>${subtotal}</span>
+            </div>
+            <div className="flex justify-between text-emerald-400 font-bold">
+              <span>Propina:</span>
+              <span>${montoPropina}</span>
+            </div>
+            <div className="flex justify-between text-lg font-black text-white pt-2 border-t border-slate-800">
+              <span>TOTAL A COBRAR:</span>
+              <span className="text-orange-500">${totalFinal}</span>
+            </div>
+          </div>
+
+          {/* Efectivo Recibido y Cambio */}
+          <div>
+            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">
+              Efectivo Recibido ($)
+            </label>
+            <input
+              type="number"
+              min={totalFinal}
+              value={efectivoRecibidoInput}
+              onChange={(e) => setEfectivoRecibidoInput(e.target.value)}
+              className="w-full bg-[#05070a] border border-slate-800 rounded-xl p-3 text-white font-black text-lg outline-none focus:border-green-500"
+            />
+            {cambio > 0 && (
+              <p className="text-xs font-black text-green-400 mt-1.5 text-right">
+                💰 Cambio a entregar: ${cambio}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            className="w-full bg-green-600 hover:bg-green-500 text-white font-black py-4 rounded-2xl uppercase tracking-widest text-xs shadow-lg active:scale-95 transition-all"
+          >
+            Confirmar Cobro (${totalFinal})
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+})()}
 {ticketParaReimprimir && (
   <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/95 backdrop-blur-md print:static print:bg-transparent print:p-0">
     
@@ -3639,26 +3793,41 @@ setNuevoProd({ nombre: "", precioMesa: "", precioDomicilio: "", stockBaja: "", s
         </div>
       </div>
 
-      {/* TOTALES */}
-      <div className="border-t-2 border-dashed border-black pt-2 mb-2 space-y-1">
-        <div className="flex justify-between items-end">
-          <span className="font-bold text-xs">TOTAL:</span>
-          <span className="font-black text-2xl tracking-tighter leading-none">${ticketParaReimprimir.total}</span>
-        </div>
-
-        {ticketParaReimprimir.pagoCon !== undefined && (
-          <div className="pt-1 border-t border-dotted border-gray-400 space-y-0.5">
-            <div className="flex justify-between items-center text-[10px]">
-              <span className="font-bold text-gray-700">EFECTIVO:</span>
-              <span className="font-bold">${ticketParaReimprimir.pagoCon}</span>
-            </div>
-            <div className="flex justify-between items-center text-[10px]">
-              <span className="font-bold text-gray-700">CAMBIO:</span>
-              <span className="font-black text-xs">${ticketParaReimprimir.cambio}</span>
-            </div>
-          </div>
-        )}
+    {/* TOTALES */}
+<div className="border-t-2 border-dashed border-black pt-2 mb-2 space-y-1">
+  {Number(ticketParaReimprimir.propina) > 0 && (
+    <>
+      <div className="flex justify-between items-center text-[10px] font-bold">
+        <span>CONSUMO:</span>
+        <span>${ticketParaReimprimir.total}</span>
       </div>
+      <div className="flex justify-between items-center text-[10px] font-bold">
+        <span>PROPINA:</span>
+        <span>${ticketParaReimprimir.propina}</span>
+      </div>
+    </>
+  )}
+
+  <div className="flex justify-between items-end pt-1">
+    <span className="font-bold text-xs">TOTAL:</span>
+    <span className="font-black text-2xl tracking-tighter leading-none">
+      ${Number(ticketParaReimprimir.total) + Number(ticketParaReimprimir.propina || 0)}
+    </span>
+  </div>
+
+  {ticketParaReimprimir.pagoCon !== undefined && (
+    <div className="pt-1 border-t border-dotted border-gray-400 space-y-0.5">
+      <div className="flex justify-between items-center text-[10px]">
+        <span className="font-bold text-gray-700">EFECTIVO:</span>
+        <span className="font-bold">${ticketParaReimprimir.pagoCon}</span>
+      </div>
+      <div className="flex justify-between items-center text-[10px]">
+        <span className="font-bold text-gray-700">CAMBIO:</span>
+        <span className="font-black text-xs">${ticketParaReimprimir.cambio}</span>
+      </div>
+    </div>
+  )}
+</div>
 
       <div className="text-center text-[8px] font-bold uppercase tracking-wider text-gray-500 my-1">
         ¡Gracias por tu visita!
@@ -4601,7 +4770,12 @@ const coincideCategoria = catSeleccionada === "Todos"
                 {ticketParaReimprimir.detalle}
               </div>
             </div>
-            
+            {Number(ticketParaReimprimir.propina) > 0 && (
+  <div className="flex justify-between items-center text-xs font-bold text-gray-700 pt-1">
+    <span>PROPINA:</span>
+    <span>${ticketParaReimprimir.propina}</span>
+  </div>
+)}
             <div className="flex justify-between items-center text-lg font-black pt-2">
               <span>TOTAL:</span>
               <span>${ticketParaReimprimir.total}</span>
