@@ -4533,7 +4533,7 @@ const coincideCategoria = catSeleccionada === "Todos"
  })()}
 
 
-{view !== 'welcome' && view !== 'registro' && view !== 'login' && view !== 'menu' && view !== 'barra' && view !== 'login_staff' && view !== 'mis_pedidos' && view !== 'success' && view !== 'reservar_terraza' && (
+{view !== 'welcome' && view !== 'registro' && view !== 'login' && view !== 'menu' && view !== 'barra' && view !== 'login_staff' && view !== 'mis_pedidos' && view !== 'success' && view !== 'reservar_terraza' && view !== 'historial_cliente' && view !== 'ver_reservas' && (
      <div className="min-h-screen bg-slate-900 flex items-center justify-center">
        <p className="text-white animate-pulse font-black italic uppercase tracking-widest">Cargando Tribu's Bar...</p>
      </div>
