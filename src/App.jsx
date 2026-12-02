@@ -121,29 +121,30 @@ useEffect(() => {
     setView('login_staff');
   }
 }, []);
- // 📱 ESCUCHADOR EN TIEMPO REAL PARA EL CLIENTE:
+// 📱 ESCUCHADOR EN TIEMPO REAL PARA EL CLIENTE:
 useEffect(() => {
-  // 1. Si hay un usuario de staff/admin logueado, no sacamos la pantalla a welcome
-  const esStaffOAdmin = usuarioLogueado && (usuarioLogueado.rol === 'admin' || usuarioLogueado.rol === 'caja' || usuarioLogueado.rol === 'barra');
-  if (esStaffOAdmin) return;
+  // 1. Si hay un operador de barra logueado o estamos en la vista de barra, NUNCA redirigimos a welcome
+  const correosStaff = ['baja@tribus.com', 'barra@tribus.com', 'terraza@tribus.com', 'admin@tribus.com'];
+  const esOperadorBarra = 
+    view === 'barra' || 
+    view === 'login_staff' ||
+    (usuarioLogueado?.email && correosStaff.includes(usuarioLogueado.email));
+
+  if (esOperadorBarra) return;
 
   const comandaId = localStorage.getItem("tribu_comanda_id");
   if (!comandaId) return;
 
-  // 2. Escuchamos el pedido activo en Firebase
+  // 2. Escuchamos el pedido activo en Firebase (solo aplica para clientes)
   const unsubscribe = onSnapshot(doc(db, "pedidos", comandaId), (docSnap) => {
     if (docSnap.exists()) {
-      // 🟢 LA COMANDA EXISTE (Martín o Héctor agregaron productos):
-      // Actualizamos los consumos en pantalla para que ambos vean la comanda compartida en tiempo real
       const data = docSnap.data();
       if (data.detalle) {
         setConsumoAcumulado(data.detalle.split('\n'));
       }
     } else {
-      // 🔴 LA COMANDA FUE BORRADA (La caja cobró en la barra):
       console.log("♻️ La caja cobró la cuenta. Redirigiendo a welcome...");
 
-      // 🧹 Limpiamos los datos locales del cliente
       localStorage.removeItem("tribu_comanda_id");
       localStorage.removeItem("tribu_mesa");
       
@@ -151,7 +152,6 @@ useEffect(() => {
       setConsumoAcumulado([]);
       setMesaValidada(false);
 
-      // 🏠 Mandamos la pantalla del cliente a Bienvenida
       setView('welcome');
     }
   }, (error) => {
@@ -159,7 +159,7 @@ useEffect(() => {
   });
 
   return () => unsubscribe();
-}, [usuarioLogueado, view]); // 👈 Añadimos 'view' o dejamos las dependencias seguras
+}, [usuarioLogueado, view]);
 
   const [esNuevaSub, setEsNuevaSub] = useState(false);
   const [productosMenu, setProductosMenu] = useState([]);
@@ -861,14 +861,14 @@ useEffect(() => {
     if (usuario) {
       setUsuarioLogueado(usuario);
       
-      const correosStaff = ['barra@tribus.com', 'terraza@tribus.com', 'admin@tribus.com'];
+      const correosStaff = ['baja@tribus.com', 'barra@tribus.com', 'terraza@tribus.com', 'admin@tribus.com'];
       if (correosStaff.includes(usuario.email)) {
           setEsStaff(true); 
       } else {
           setEsStaff(false); 
       }
       
-      if (usuario.email === 'barra@tribus.com') {
+      if (usuario.email === 'baja@tribus.com' || usuario.email === 'barra@tribus.com') {
         setAreaStaff('PLANTA BAJA');
         setEsSuperAdmin(false);
       } else if (usuario.email === 'terraza@tribus.com') {
@@ -2275,6 +2275,7 @@ const guardarEvento = async (e) => {
                     }`}
                   >
                     {p.solicitaCuenta ? '⏳ Llamando Mesero con la Cuenta...' : '💵 Pagar en Mesa / Traer Cuenta'}
+                    {p.solicitaMesero ? '⏳ Mesero en camino...' : '🔔 Llamar Mesero / Servicio'}
                   </button>
                 )}
               </div>
@@ -2498,6 +2499,12 @@ const guardarEvento = async (e) => {
   // ⏱️ Cálculo dinámico vinculado al temporizador automático (reloj)
   const fechaCreacionObj = p.fecha?.seconds ? new Date(p.fecha.seconds * 1000) : new Date();
   const minutosTranscurridos = Math.floor((reloj - fechaCreacionObj.getTime()) / (1000 * 60));
+  const fechaMeseroObj = p.horaSolicitudMesero?.seconds 
+  ? new Date(p.horaSolicitudMesero.seconds * 1000) 
+  : null;
+const minEsperandoMesero = fechaMeseroObj 
+  ? Math.max(0, Math.floor((reloj - fechaMeseroObj.getTime()) / (1000 * 60))) 
+  : 0;
   
   // 📋 Verificamos si TODOS los productos ya tienen su check de servido
   const lineasDetalle = p.detalle.split('\n');
@@ -2578,6 +2585,32 @@ if (todoServido) {
           </span>
         </div>
       )}
+      {/* 🔔 ALERTA 3: MESA SOLICITA SERVICIO / MESERO */}
+{p.solicitaMesero && (
+  <div className="bg-sky-500/20 border-2 border-sky-400 text-sky-200 p-2.5 rounded-xl mb-2 flex items-center justify-between animate-pulse shadow-lg shadow-sky-950/40">
+    <div className="flex flex-col text-left">
+      <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+        🔔 ¡MESA {p.mesa} PIDE MESERO!
+      </span>
+      <span className="text-[9px] font-bold text-white">
+        ⏱️ Esperando hace {minEsperandoMesero} min
+      </span>
+    </div>
+    <button
+      type="button"
+      onClick={async (e) => {
+        e.stopPropagation();
+        await updateDoc(doc(db, "pedidos", p.id), {
+          solicitaMesero: false,
+          horaSolicitudMesero: deleteField()
+        });
+      }}
+      className="text-[9px] font-black bg-sky-500 hover:bg-sky-400 text-black px-2.5 py-1.5 rounded-lg uppercase shadow-md active:scale-95"
+    >
+      Atendido ✓
+    </button>
+  </div>
+)}
    {/* Cabecera con cliente VIP / Frecuente / Esporádico y el Indicador de tiempo o estado ATENDIDO */}
 <div className="flex justify-between items-center mb-2">
   {p.alertaPrioridad === "verde" ? (

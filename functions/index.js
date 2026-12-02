@@ -254,7 +254,39 @@ function App() {
             }} className="bg-slate-800 text-slate-400 p-2 text-xs uppercase font-black rounded-xl">Regresar</button>
           </div>
         </header>
+        {/* 🔔 BOTÓN DE LLAMAR MESERO / SOLICITAR SERVICIO EN EL MENÚ DEL CLIENTE */}
+{mesa && mesa !== "B" && mesa !== "T" && !String(mesa).startsWith("TEL:") && mispedidos.length > 0 && (() => {
+  const pedidoActivo = mispedidos[0];
+  const esperandoMesero = !!pedidoActivo?.solicitaMesero;
 
+  return (
+    <div className="w-full max-w-6xl px-4 pt-3">
+      <button
+        type="button"
+        disabled={esperandoMesero}
+        onClick={async () => {
+          try {
+            await updateDoc(doc(db, "pedidos", pedidoActivo.id), {
+              solicitaMesero: true,
+              horaSolicitudMesero: serverTimestamp()
+            });
+            alert("🔔 ¡Alerta enviada! Un mesero se dirige a tu mesa.");
+          } catch (error) {
+            console.error("Error al solicitar mesero:", error);
+            alert("No se pudo enviar la alerta. Intenta de nuevo.");
+          }
+        }}
+        className={`w-full py-3 px-4 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 ${
+          esperandoMesero
+            ? 'bg-sky-500/15 text-sky-400 border border-sky-500/40 animate-pulse cursor-not-allowed'
+            : 'bg-slate-800/90 hover:bg-slate-800 text-sky-400 border border-sky-500/30'
+        }`}
+      >
+        <span>{esperandoMesero ? '⏳ Mesero en camino a tu mesa...' : '🔔 Llamar Mesero / Solicitar Servicio'}</span>
+      </button>
+    </div>
+  );
+})()}
         <main className="p-4 w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
           {productosMenu.map(item => (
             <div key={item.id} className="bg-slate-800/80 rounded-2xl p-4 flex justify-between items-center border border-slate-700/40 shadow-md">
