@@ -2251,33 +2251,60 @@ const guardarEvento = async (e) => {
                   </button>
                 )}
 
-                {!esPedidoExterno && (
-                  <button
-                    type="button"
-                    disabled={p.solicitaCuenta}
-                    onClick={async () => {
-                      try {
-                        const pedidoRef = doc(db, "pedidos", p.id);
-                        await updateDoc(pedidoRef, {
-                          solicitaCuenta: true,
-                          horaSolicitudCuenta: serverTimestamp()
-                        });
-                        alert("🔔 ¡Solicitud enviada! Un mesero se dirige a tu mesa con la cuenta.");
-                      } catch (error) {
-                        console.error("Error al pedir cuenta:", error);
-                        alert("Hubo un error al llamar al mesero. Por favor inténtalo de nuevo.");
-                      }
-                    }}
-                    className={`w-full mt-2 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all duration-300 active:scale-[0.98] ${
-                      p.solicitaCuenta 
-                        ? 'bg-amber-500/10 text-amber-500 border border-amber-500/40 animate-pulse cursor-not-allowed' 
-                        : 'bg-orange-600 text-white shadow-lg shadow-orange-950/20 hover:bg-orange-500'
-                    }`}
-                  >
-                    {p.solicitaCuenta ? '⏳ Llamando Mesero con la Cuenta...' : '💵 Pagar en Mesa / Traer Cuenta'}
-                    {p.solicitaMesero ? '⏳ Mesero en camino...' : '🔔 Llamar Mesero / Servicio'}
-                  </button>
-                )}
+          {!esPedidoExterno && (
+  <div className="flex flex-col gap-2.5 mt-3 pt-2 border-t border-slate-800/80">
+    {/* BOTÓN 1: LLAMAR MESERO / SERVICIO */}
+    <button
+      type="button"
+      disabled={p.solicitaMesero}
+      onClick={async () => {
+        try {
+          await updateDoc(doc(db, "pedidos", p.id), {
+            solicitaMesero: true,
+            horaSolicitudMesero: serverTimestamp()
+          });
+          alert("🔔 ¡Alerta enviada! Un mesero se dirige a tu mesa.");
+        } catch (error) {
+          console.error("Error al llamar mesero:", error);
+          alert("Hubo un error al llamar al mesero.");
+        }
+      }}
+      className={`w-full py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all duration-300 active:scale-[0.98] ${
+        p.solicitaMesero
+          ? 'bg-sky-500/10 text-sky-400 border border-sky-500/40 animate-pulse cursor-not-allowed'
+          : 'bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-950/30'
+      }`}
+    >
+      {p.solicitaMesero ? '⏳ Mesero en camino a tu mesa...' : '🔔 Llamar Mesero / Servicio'}
+    </button>
+
+    {/* BOTÓN 2: PEDIR LA CUENTA */}
+    <button
+      type="button"
+      disabled={p.solicitaCuenta}
+      onClick={async () => {
+        try {
+          const pedidoRef = doc(db, "pedidos", p.id);
+          await updateDoc(pedidoRef, {
+            solicitaCuenta: true,
+            horaSolicitudCuenta: serverTimestamp()
+          });
+          alert("🔔 ¡Solicitud enviada! Un mesero se dirige a tu mesa con la cuenta.");
+        } catch (error) {
+          console.error("Error al pedir cuenta:", error);
+          alert("Hubo un error al llamar al mesero. Por favor inténtalo de nuevo.");
+        }
+      }}
+      className={`w-full py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all duration-300 active:scale-[0.98] ${
+        p.solicitaCuenta 
+          ? 'bg-amber-500/10 text-amber-500 border border-amber-500/40 animate-pulse cursor-not-allowed' 
+          : 'bg-orange-600 text-white shadow-lg shadow-orange-950/20 hover:bg-orange-500'
+      }`}
+    >
+      {p.solicitaCuenta ? '⏳ Llamando Mesero con la Cuenta...' : '💵 Pagar en Mesa / Traer Cuenta'}
+    </button>
+  </div>
+)}
               </div>
             </div>
           );
@@ -4436,6 +4463,42 @@ const coincideCategoria = catSeleccionada === "Todos"
            </div>
          ))} 
        </main>
+       {/* 🔔 BOTÓN FLOTANTE: LLAMAR MESERO / SOLICITAR SERVICIO */}
+{mesa && mesa !== "B" && mesa !== "T" && !String(mesa).startsWith("TEL:") && (consumoAcumulado.length > 0 || mispedidos.length > 0) && (() => {
+  const comandaId = localStorage.getItem("tribu_comanda_id");
+  const pedidoActivo = mispedidos[0] || pedidosBarra.find(p => p.id === comandaId || String(p.mesa) === String(mesa));
+  if (!pedidoActivo) return null;
+
+  const esperandoMesero = !!pedidoActivo.solicitaMesero;
+
+  return (
+    <div className={`fixed ${carrito.length > 0 ? 'bottom-24' : 'bottom-6'} left-0 right-0 px-6 z-40 flex justify-center no-print pointer-events-none`}>
+      <button
+        type="button"
+        disabled={esperandoMesero}
+        onClick={async () => {
+          try {
+            await updateDoc(doc(db, "pedidos", pedidoActivo.id), {
+              solicitaMesero: true,
+              horaSolicitudMesero: serverTimestamp()
+            });
+            alert("🔔 ¡Alerta enviada! Un mesero se dirige a tu mesa.");
+          } catch (error) {
+            console.error("Error al solicitar mesero:", error);
+            alert("No se pudo enviar la alerta. Intenta de nuevo.");
+          }
+        }}
+        className={`pointer-events-auto w-full max-w-lg py-3.5 px-6 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-2xl active:scale-95 ${
+          esperandoMesero
+            ? 'bg-slate-950/95 text-sky-400 border-2 border-sky-500 animate-pulse cursor-not-allowed'
+            : 'bg-sky-600 hover:bg-sky-500 text-white shadow-sky-950/50'
+        }`}
+      >
+        <span>{esperandoMesero ? '⏳ Mesero en camino a tu mesa...' : '🔔 Llamar Mesero / Servicio'}</span>
+      </button>
+    </div>
+  );
+})()}
        {carrito.length > 0 && !verCarrito && (<div className="fixed bottom-6 left-0 right-0 px-6 z-50 flex justify-center no-print"><button onClick={() => setVerCarrito(true)} className="w-full max-w-lg bg-orange-600 text-white py-4 rounded-2xl font-black flex justify-between px-8 shadow-2xl active:scale-95 transition-all shadow-orange-950/30"><span className="text-[10px] uppercase font-bold tracking-widest text-white leading-none flex items-center gap-2"><ShoppingCart size={14}/> MI PEDIDO ({carrito.reduce((a,b)=>a+b.cantidad,0)})</span><span className="font-black text-xl italic text-white tracking-tighter leading-none">${totalCarrito}</span></button></div>)}
        <div className={`fixed inset-0 z-[60] transition-all ${verCarrito ? 'visible opacity-100' : 'invisible opacity-0'}`}><div className="absolute inset-0 bg-black/90 backdrop-blur-sm" onClick={() => setVerCarrito(false)} /><div className={`absolute right-0 top-0 h-full w-[85%] md:w-[400px] bg-slate-950 p-6 flex flex-col transition-transform duration-300 ${verCarrito ? 'translate-x-0' : 'translate-x-full'} border-l border-slate-800 shadow-2xl`}><div className="flex justify-between items-center border-b border-slate-800 pb-4 font-black text-white italic uppercase text-xl tracking-tighter leading-none"><h2>Mi Cuenta</h2><X onClick={() => setVerCarrito(false)} className="text-slate-500 cursor-pointer" /></div><div className="flex-1 overflow-y-auto py-4 space-y-6 no-scrollbar">{carrito.length > 0 && (<div><p className="text-[10px] font-black text-orange-500 uppercase tracking-widest mb-3 flex items-center gap-2"><ShoppingCart size={12}/> Por pedir ahora:</p><div className="space-y-3">{carrito.map(item => (<div key={item.id} className="bg-orange-600/5 p-3 rounded-2xl flex flex-col gap-2 border border-orange-600/20 shadow-sm"><div className="flex justify-between font-bold text-xs text-white uppercase tracking-tight leading-none"><span>{item.nombre}</span><button onClick={() => setCarrito(carrito.filter(x => x.id !== item.id))}><Trash2 size={14} className="text-slate-600 hover:text-red-500 transition-colors"/></button></div><div className="flex justify-between items-center"><span className="text-orange-500 font-bold italic tracking-tighter">${item.total * item.cantidad || item.precio * item.cantidad}</span><div className="flex items-center gap-3 bg-slate-800 rounded-full px-3 py-1 shadow-inner"><Minus onClick={() => restarDelCarrito(item.id)} size={12} className="cursor-pointer"/><span className="text-xs font-bold text-white">{item.cantidad}</span><Plus onClick={() => agregarAlCarrito(item)} size={12} className="cursor-pointer"/></div></div></div>))}</div></div>)}{consumoAcumulado.length > 0 && (<div><p className="text-[10px] font-black text-green-500 uppercase tracking-widest mb-3 flex items-center gap-2"><History size={12}/> Ya consumido:</p><div className="space-y-2">{consumoAcumulado.map((item, idx) => (<div key={idx} className="bg-slate-900/50 p-3 rounded-xl flex justify-between items-center border border-slate-800 opacity-60"><span className="text-[11px] font-bold text-slate-300 uppercase">{item.amount || item.cantidad}x {item.nombre}</span><span className="text-[11px] font-black text-white">${item.precio * (item.amount || item.cantidad)}</span></div>))}</div></div>)}</div><div className="pt-4 border-t border-slate-800 space-y-4">
   <div className="flex justify-between font-black text-2xl text-orange-500 italic">
